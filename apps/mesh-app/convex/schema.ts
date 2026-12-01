@@ -80,6 +80,8 @@ const schema = defineSchema({
       v.literal("rejected"),
       v.literal("blocked")
     ),
+    // Who blocked whom, set when status is "blocked". Older rows may not have it.
+    blockedBy: v.optional(v.id("users")),
   })
     .index("byUserOne", ["userOne"])
     .index("byUserTwo", ["userTwo"])

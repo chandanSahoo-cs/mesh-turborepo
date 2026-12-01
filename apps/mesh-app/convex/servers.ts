@@ -1,6 +1,7 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import { checkPermission, EVERYONE_ROLE } from "../src/lib/permissions";
+import { deleteMessagesWithData } from "./messages";
 import { mutation, query } from "./_generated/server";
 
 const generateCode = () => {
@@ -40,132 +41,129 @@ export const createServer = mutation({
     name: v.string(),
   },
   handler: async (ctx, { name }) => {
-    try {
-      const userId = await getAuthUserId(ctx);
-      if (!userId) {
-        throw new ConvexError("Unauthorized");
-      }
+    const userId = await getAuthUserId(ctx);
+    if (!userId) {
+      throw new ConvexError("Unauthorized");
+    }
 
-      const joinCode = generateCode();
+    const trimmedName = name.trim();
 
-      const serverId = await ctx.db.insert("servers", {
-        name: name,
-        ownerId: userId,
-        joinCode,
-      });
+    if (!trimmedName) {
+      throw new ConvexError("Server name can't be empty");
+    }
 
-      if (!serverId) {
-        throw new ConvexError("Failed to create server");
-      }
+    const joinCode = generateCode();
 
-      const everyoneRoleId = await ctx.db.insert("roles", {
-        serverId,
-        name: EVERYONE_ROLE,
-        permissions: ["VIEW_CHANNELS", "SEND_MESSAGES", "CONNECT_VOICE"],
-        isEveryone: true,
-      });
+    const serverId = await ctx.db.insert("servers", {
+      name: trimmedName,
+      ownerId: userId,
+      joinCode,
+    });
 
-      const textChannels = await ctx.db.insert("channels", {
-        serverId,
-        name: "Text Channels",
-        type: "category",
-      });
+    if (!serverId) {
+      throw new ConvexError("Failed to create server");
+    }
 
-      const voiceChannels = await ctx.db.insert("channels", {
-        serverId,
-        name: "Voice Channels",
-        type: "category",
-      });
+    const everyoneRoleId = await ctx.db.insert("roles", {
+      serverId,
+      name: EVERYONE_ROLE,
+      permissions: ["VIEW_CHANNELS", "SEND_MESSAGES", "CONNECT_VOICE"],
+      isEveryone: true,
+    });
 
-      await ctx.db.insert("channels", {
-        serverId,
-        name: "general",
-        type: "voice",
-        parentId: voiceChannels,
-      });
+    const textChannels = await ctx.db.insert("channels", {
+      serverId,
+      name: "Text Channels",
+      type: "category",
+    });
 
-      await ctx.db.insert("channels", {
-        serverId,
-        name: "general",
-        type: "text",
-        parentId: textChannels,
-      });
+    const voiceChannels = await ctx.db.insert("channels", {
+      serverId,
+      name: "Voice Channels",
+      type: "category",
+    });
 
-      await ctx.db.insert("serverMembers", {
-        serverId,
-        userId,
-        roleIds: [everyoneRoleId],
-        isMuted: false,
-      });
+    await ctx.db.insert("channels", {
+      serverId,
+      name: "general",
+      type: "voice",
+      parentId: voiceChannels,
+    });
 
-      if (!everyoneRoleId) {
-        throw new ConvexError("Failed to create '@everyone' role");
-      }
+    await ctx.db.insert("channels", {
+      serverId,
+      name: "general",
+      type: "text",
+      parentId: textChannels,
+    });
 
-      return serverId;
-    } catch (error) {}
+    await ctx.db.insert("serverMembers", {
+      serverId,
+      userId,
+      roleIds: [everyoneRoleId],
+      isMuted: false,
+    });
+
+    return serverId;
   },
 });
 
 export const getServers = query({
   args: {},
   handler: async (ctx) => {
-    try {
-      const userId = await getAuthUserId(ctx);
+    const userId = await getAuthUserId(ctx);
 
-      if (!userId) {
-        throw new ConvexError("Unauthorized User");
-      }
-      const membership = await ctx.db
-        .query("serverMembers")
-        .withIndex("byUserId", (q) => q.eq("userId", userId))
-        .collect();
+    if (!userId) {
+      return [];
+    }
 
-      const memberServerId = membership.map((m) => m.serverId);
+    const membership = await ctx.db
+      .query("serverMembers")
+      .withIndex("byUserId", (q) => q.eq("userId", userId))
+      .collect();
 
-      const memberServer = await Promise.all(
-        memberServerId.map((id) => ctx.db.get(id)),
-      );
+    const memberServerId = membership.map((m) => m.serverId);
 
-      return memberServer;
-    } catch (error) {}
+    const memberServer = await Promise.all(
+      memberServerId.map((id) => ctx.db.get(id)),
+    );
+
+    return memberServer.filter((server) => server !== null);
   },
 });
 
 export const getServerById = query({
   args: { id: v.id("servers") },
   handler: async (ctx, { id }) => {
-    try {
-      const userId = await getAuthUserId(ctx);
+    const userId = await getAuthUserId(ctx);
 
-      if (!userId) {
-        throw new ConvexError("Unauthorized user");
-      }
+    if (!userId) {
+      return null;
+    }
 
-      const server = await ctx.db.get(id);
-      if (!server) {
-        throw new ConvexError("Server not found");
-      }
+    const server = await ctx.db.get(id);
+    if (!server) {
+      return null;
+    }
 
-      const isOwner = userId === server.ownerId;
-      let isMember = false;
-      if (!isOwner) {
-        const memeber = await ctx.db
-          .query("serverMembers")
-          .withIndex("uniqueMembership", (q) =>
-            q.eq("userId", userId).eq("serverId", server._id),
-          )
-          .unique();
+    const isOwner = userId === server.ownerId;
+    let isMember = false;
+    if (!isOwner) {
+      const memeber = await ctx.db
+        .query("serverMembers")
+        .withIndex("uniqueMembership", (q) =>
+          q.eq("userId", userId).eq("serverId", server._id),
+        )
+        .unique();
 
-        isMember = !!memeber;
-      }
+      isMember = !!memeber;
+    }
 
-      if (!isMember && !isOwner) {
-        return null;
-      }
+    if (!isMember && !isOwner) {
+      return null;
+    }
 
-      return server;
-    } catch (error) {}
+    return server;
   },
 });
 
@@ -203,8 +201,14 @@ export const renameServer = mutation({
         throw new ConvexError("User is not permitted to rename the server");
       }
 
+      const trimmedName = name.trim();
+
+      if (!trimmedName) {
+        throw new ConvexError("Server name can't be empty");
+      }
+
       await ctx.db.patch(serverId, {
-        name: name,
+        name: trimmedName,
       });
 
       return serverId;
@@ -234,7 +238,7 @@ export const deleteServer = mutation({
       }
 
       if (server.ownerId !== userId) {
-        throw new ConvexError("User is not permitted to delee the server");
+        throw new ConvexError("User is not permitted to delete the server");
       }
 
       const [serverMembers, roles, channels, messages, conversations] =
@@ -261,11 +265,13 @@ export const deleteServer = mutation({
             .collect(),
         ]);
 
+      // Also removes reactions and uploaded images
+      await deleteMessagesWithData(ctx, messages);
+
       await Promise.all([
         ...serverMembers.map((serverMember) => ctx.db.delete(serverMember._id)),
         ...roles.map((role) => ctx.db.delete(role._id)),
         ...channels.map((channel) => ctx.db.delete(channel._id)),
-        ...messages.map((message) => ctx.db.delete(message._id)),
         ...conversations.map((conversation) => ctx.db.delete(conversation._id)),
       ]);
 

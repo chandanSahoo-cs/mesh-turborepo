@@ -36,11 +36,15 @@ export const createFriendRequest = mutation({
 
     const toUser = await ctx.db
       .query("users")
-      .withIndex("email", (q) => q.eq("email", toUserEmail))
+      .withIndex("email", (q) => q.eq("email", toUserEmail.trim()))
       .unique();
 
     if (!toUser) {
       throw new ConvexError("Other user doesn't exist");
+    }
+
+    if (toUser._id === userId) {
+      throw new ConvexError("You can't send a friend request to yourself");
     }
 
     const [userOne, userTwo] = [toUser._id, userId].sort();
@@ -101,6 +105,10 @@ export const acceptFriendRequest = mutation({
 
     if (friendRequest.status !== "pending") {
       throw new ConvexError("Friend request is already resolved");
+    }
+
+    if (friendRequest.initiatedBy === userId) {
+      throw new ConvexError("You can't accept your own friend request");
     }
 
     await ctx.db.patch(friendRequestId, {
@@ -187,8 +195,13 @@ export const blockFriendRequest = mutation({
       throw new ConvexError("This request doesn't belong to you");
     }
 
+    if (friendRequest.status === "blocked") {
+      throw new ConvexError("This user is already blocked");
+    }
+
     await ctx.db.patch(friendRequestId, {
       status: "blocked",
+      blockedBy: userId,
     });
 
     return friendRequestId;
@@ -228,6 +241,12 @@ export const unblockFriendRequest = mutation({
 
     if (friendRequest.status !== "blocked") {
       throw new ConvexError("Friend request is already resolved");
+    }
+
+    // Only the user who blocked can unblock. Rows from before `blockedBy`
+    // existed can be unblocked by either side.
+    if (friendRequest.blockedBy && friendRequest.blockedBy !== userId) {
+      throw new ConvexError("Only the user who blocked can unblock");
     }
 
     await ctx.db.delete(friendRequestId);
@@ -291,7 +310,11 @@ export const getFriendRequests = query({
           ...request,
           friendUserInfo: ctx.db.get(otherUserId),
         });
-      } else if (status === "blocked") {
+      } else if (
+        status === "blocked" &&
+        (!request.blockedBy || request.blockedBy === userId)
+      ) {
+        // Only the blocker sees the block (and can undo it)
         blockedFriendRequest.push({
           ...request,
           friendUserInfo: ctx.db.get(otherUserId),

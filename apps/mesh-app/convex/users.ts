@@ -103,3 +103,26 @@ export const updateEffectiveStatus = mutation({
     return userId;
   },
 });
+
+export const updateName = mutation({
+  args: {
+    name: v.string(),
+  },
+  handler: async (ctx, { name }) => {
+    const userId = await getAuthUserId(ctx);
+
+    if (!userId) {
+      throw new ConvexError("Unauthorized User");
+    }
+
+    const trimmedName = name.trim();
+
+    if (trimmedName.length < 1 || trimmedName.length > 32) {
+      throw new ConvexError("Name must be between 1 and 32 characters");
+    }
+
+    await ctx.db.patch(userId, { name: trimmedName });
+
+    return userId;
+  },
+});

@@ -1,8 +1,14 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
+import {
+  getConversationForParticipant,
+  isBlocked,
+  otherParticipant,
+  resolveFriendMessageScope,
+} from "../src/lib/friends";
 import { Id } from "./_generated/dataModel";
-import { mutation, query, QueryCtx } from "./_generated/server";
+import { mutation, MutationCtx, query, QueryCtx } from "./_generated/server";
 
 // get the user
 const populateUser = (ctx: QueryCtx, userId: Id<"users">) => {
@@ -48,6 +54,27 @@ const populateReactions = (ctx: QueryCtx, friendMessageId: Id<"friendMessages">)
     .collect();
 };
 
+
+// Deletes a friend message together with its reactions and uploaded image
+export const deleteFriendMessageWithData = async (
+  ctx: MutationCtx,
+  friendMessageId: Id<"friendMessages">,
+  image?: Id<"_storage">
+) => {
+  const friendReactions = await ctx.db
+    .query("friendReactions")
+    .withIndex("byMessageId", (q) => q.eq("friendMessageId", friendMessageId))
+    .collect();
+
+  await Promise.all(friendReactions.map((reaction) => ctx.db.delete(reaction._id)));
+
+  if (image) {
+    await ctx.storage.delete(image);
+  }
+
+  await ctx.db.delete(friendMessageId);
+};
+
 /*
 - Check for auth user
 - Check for reply
@@ -67,14 +94,13 @@ export const getFriendMessages = query({
       throw new ConvexError("Unauthorized user");
     }
 
-    let _friendConversationId = friendConversationId;
+    const scope = await resolveFriendMessageScope(ctx, userId, {
+      friendConversationId,
+      parentMessageId,
+    });
 
-    if (!friendConversationId && parentMessageId) {
-      const parentMessage = await ctx.db.get(parentMessageId);
-      if (!parentMessage) {
-        throw new ConvexError("No link found to the message");
-      }
-      _friendConversationId = parentMessage?.friendConversationId;
+    if (!scope) {
+      return { page: [], isDone: true, continueCursor: "" };
     }
 
     const results = await ctx.db
@@ -82,7 +108,7 @@ export const getFriendMessages = query({
       .withIndex("byParentMessageIdAndConversationId", (q) =>
         q
           .eq("parentMessageId", parentMessageId)
-          .eq("friendConversationId", _friendConversationId)
+          .eq("friendConversationId", scope.conversationId)
       )
       .order("desc")
       .paginate(paginationOpts);
@@ -147,23 +173,27 @@ export const createFriendMessage = mutation({
       throw new ConvexError("Message is empty");
     }
 
-    let _friendConversationId = friendConversationId;
+    // Works for both top-level messages and replies
+    const scope = await resolveFriendMessageScope(ctx, userId, {
+      friendConversationId,
+      parentMessageId,
+    });
 
-    // in case of reply
-    if (!friendConversationId && parentMessageId) {
-      const parentMessage = await ctx.db.get(parentMessageId);
+    if (!scope) {
+      throw new ConvexError("You're not part of this conversation");
+    }
 
-      if (!parentMessage) {
-        throw new ConvexError("No link to the message exists");
-      }
-      _friendConversationId = parentMessage.friendConversationId;
+    const otherUserId = otherParticipant(scope.conversation, userId);
+
+    if (await isBlocked(ctx, userId, otherUserId)) {
+      throw new ConvexError("You can't message this user");
     }
 
     const friendMessageId = await ctx.db.insert("friendMessages", {
       image,
       body,
       parentMessageId,
-      friendConversationId: _friendConversationId,
+      friendConversationId: scope.conversationId,
       userId: userId,
     });
 
@@ -236,14 +266,17 @@ export const deleteFriendMessage = mutation({
       throw new ConvexError("This message doesn't belong to you");
     }
 
-    const friendReactions = await ctx.db
-      .query("friendReactions")
-      .withIndex("byMessageId", (q) => q.eq("friendMessageId", friendMessageId))
+    // Delete the thread replies along with the message itself
+    const replies = await ctx.db
+      .query("friendMessages")
+      .withIndex("byParentMessageId", (q) =>
+        q.eq("parentMessageId", friendMessageId)
+      )
       .collect();
 
-    Promise.all(friendReactions.map((reaction) => ctx.db.delete(reaction._id)));
-
-    await ctx.db.delete(friendMessageId);
+    for (const toDelete of [...replies, message]) {
+      await deleteFriendMessageWithData(ctx, toDelete._id, toDelete.image);
+    }
 
     return friendMessageId;
   },
@@ -269,11 +302,21 @@ export const getFriendMessageById = query({
 
     const message = await ctx.db.get(friendMessageId);
 
-    if (!message) {
+    if (!message || !message.friendConversationId) {
       return null;
     }
 
-    //member who actually wrote the message
+    const conversation = await getConversationForParticipant(
+      ctx,
+      userId,
+      message.friendConversationId
+    );
+
+    if (!conversation) {
+      return null;
+    }
+
+    // user who actually wrote the message
 
     const user = await populateUser(ctx, message.userId);
 

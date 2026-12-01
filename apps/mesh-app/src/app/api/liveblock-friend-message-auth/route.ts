@@ -1,40 +1,31 @@
-//For friend-message
-import { Liveblocks } from "@liveblocks/node";
+// For friend-message typing indicators
+import {
+  authorizeRoom,
+  forbidden,
+  getAuthenticatedUser,
+  readBody,
+  unauthorized,
+} from "@/lib/liveblocksAuth";
 import { Doc } from "../../../../convex/_generated/dataModel";
 
-const liveblocks = new Liveblocks({
-  secret: process.env.LIVEBLOCKS_SECRET_KEY!,
-});
-
 export async function POST(req: Request) {
-  const {
-    userData,
-    otherUserData,
-  }: {
-    userData: Doc<"users">;
-    otherUserData: Doc<"users">;
-  } = await req.json();
+  const auth = await getAuthenticatedUser();
 
-  if (!userData || !otherUserData) {
-    return new Response("Unauthorized", { status: 401 });
+  if (!auth) {
+    return unauthorized();
   }
 
-  const [u1, u2] = [userData._id, otherUserData._id].sort();
+  const { otherUserData } = await readBody<{ otherUserData: Doc<"users"> }>(
+    req
+  );
 
-  const room = "friendMessage" + String(u1) + String(u2);
+  if (!otherUserData?._id || otherUserData._id === auth.user._id) {
+    return forbidden();
+  }
 
-  const session = liveblocks.prepareSession(userData._id, {
-    userInfo: {
-      name: userData.name,
-      email: userData.email,
-      image: userData.image,
-      effectiveStatus: userData.effectiveStatus,
-      manualStatus: userData.manualStatus,
-    },
-  });
+  // The room always contains the caller's own id, so a user can only join
+  // rooms for conversations they're part of.
+  const [u1, u2] = [auth.user._id, otherUserData._id].sort();
 
-  session.allow(room, session.FULL_ACCESS);
-
-  const { body, status } = await session.authorize();
-  return new Response(body, { status });
+  return authorizeRoom(auth.user, "friendMessage" + String(u1) + String(u2));
 }

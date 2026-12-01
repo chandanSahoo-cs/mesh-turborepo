@@ -19,14 +19,15 @@ export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
   providers: [CustomPassword, GitHub, Google],
   callbacks: {
     async afterUserCreatedOrUpdated(ctx, { userId }) {
+      // Give new users a default status, but keep the status existing users
+      // picked when they sign in again
       const user = await ctx.db.get(userId);
-      if (user && user.status === undefined) {
+      if (user && user.manualStatus === undefined) {
         await ctx.db.patch(userId, {
           effectiveStatus: "online",
           manualStatus: "online",
           lastSeen: Date.now(),
         });
-        await ctx.db.patch(userId, {});
       }
     },
   },

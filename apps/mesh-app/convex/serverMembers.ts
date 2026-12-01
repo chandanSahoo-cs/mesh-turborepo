@@ -2,29 +2,8 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import { checkMember } from "../src/lib/checkMember";
 import { checkPermission } from "../src/lib/permissions";
+import { deleteMessagesWithData } from "./messages";
 import { mutation, query } from "./_generated/server";
-
-export const checkMembership = query({
-  args: {
-    serverId: v.id("servers"),
-    userId: v.id("users"),
-  },
-  handler: async (ctx, { serverId, userId }) => {
-    if (!userId) {
-      return false;
-    }
-
-    const serverMembership = await ctx.db
-      .query("serverMembers")
-      .withIndex("uniqueMembership", (q) =>
-        q.eq("userId", userId).eq("serverId", serverId),
-      )
-      .unique();
-
-    if (serverMembership) return true;
-    else return false;
-  },
-});
 
 export const getCurrentMember = query({
   args: { serverId: v.id("servers") },
@@ -171,8 +150,6 @@ export const removeMember = mutation({
         permission: "MANAGE_MEMBERS",
       }));
 
-    //messages, reactions
-
     if (!isPermitted) {
       throw new ConvexError("You're not allowed to remove server members");
     }
@@ -211,16 +188,39 @@ export const removeMember = mutation({
       ...deletedMemberServerConversation2,
     ];
 
-    await Promise.allSettled([
-      ...deletedMemberMessages.map(async (message) => {
-        await ctx.db.delete(message._id);
-        if (message.image) await ctx.storage.delete(message.image);
-      }),
-      ...deletedMemberReactions.map((reaction) => ctx.db.delete(reaction._id)),
-      ...deletedMemberServerConversation.map((serverConversation) =>
+    // Messages in the member's DMs are deleted along with the DMs, including
+    // the other participant's side
+    const conversationMessages = (
+      await Promise.all(
+        deletedMemberServerConversation.map((serverConversation) =>
+          ctx.db
+            .query("messages")
+            .withIndex("byConversationId", (q) =>
+              q.eq("conversationId", serverConversation._id),
+            )
+            .collect(),
+        ),
+      )
+    ).flat();
+
+    // Also removes thread replies, reactions on these messages and images
+    await deleteMessagesWithData(ctx, [
+      ...deletedMemberMessages,
+      ...conversationMessages,
+    ]);
+
+    // The member's own reactions on other people's messages
+    for (const reaction of deletedMemberReactions) {
+      if (await ctx.db.get(reaction._id)) {
+        await ctx.db.delete(reaction._id);
+      }
+    }
+
+    await Promise.all(
+      deletedMemberServerConversation.map((serverConversation) =>
         ctx.db.delete(serverConversation._id),
       ),
-    ]);
+    );
 
     await ctx.db.delete(serverMemberId);
     return serverMemberId;

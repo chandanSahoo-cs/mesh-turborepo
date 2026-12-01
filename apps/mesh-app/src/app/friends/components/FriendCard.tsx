@@ -260,8 +260,6 @@ export const RenderFriendCard = ({ friend, type }: RenderFriendCardProps) => {
                     </Button>
                   </Hint>
                 </motion.div>
-                {/*eslint-disable-next-line @typescript-eslint/no-unused-expressions*/}
-                {/*eslint-disable-next-line @typescript-eslint/no-unused-expressions*/}
 
                 <motion.div
                   whileHover={{ scale: 1.05 }}

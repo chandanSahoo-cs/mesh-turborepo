@@ -12,6 +12,7 @@ import {
   MessageCircleIcon,
   XIcon,
 } from "lucide-react";
+import { errorToast } from "@/lib/toast";
 import { Button } from "../ui/button";
 
 export const VoiceRoom = () => {
@@ -29,8 +30,6 @@ export const VoiceRoom = () => {
 
   const [room, setRoom] = useState<Room | null>(null);
 
-  console.log("renders");
-
   const handleLeave = () => {
     setProps({
       channelId: undefined,
@@ -45,17 +44,14 @@ export const VoiceRoom = () => {
   useEffect(() => {
     if (!userData) return;
     if ((!props.channelId || !props.serverId) && !props.friendId) return;
-    console.log("props:", props);
 
-    let roomName;
-    if (type === "server") {
-      roomName = type + String(serverId) + String(channelId);
-    } else {
-      const [u1, u2] = [friendId, userData._id].sort();
-      roomName = type + String(u1) + String(u2);
-    }
+    const query = new URLSearchParams(
+      type === "server"
+        ? { type, serverId: String(serverId), channelId: String(channelId) }
+        : { type: "dm", friendId: String(friendId) }
+    );
 
-    const email = userData.email;
+    setToken("");
     const r = new Room();
     setRoom(r);
 
@@ -65,13 +61,22 @@ export const VoiceRoom = () => {
           await r.localParticipant.setCameraEnabled(false);
           await r.disconnect();
         }
-        const response = await fetch(
-          `/api/livekit?room=${roomName}&useremail=${email}`
-        );
+        const response = await fetch(`/api/livekit?${query}`);
         const data = await response.json();
+
+        if (!response.ok || !data.token) {
+          errorToast(data.error || "Failed to join the call");
+          setRoom(null);
+          handleLeave();
+          return;
+        }
+
         setToken(data.token);
       } catch (error) {
-        console.log(error);
+        console.error(error);
+        errorToast("Failed to join the call");
+        setRoom(null);
+        handleLeave();
       }
     })();
   }, [props.channelId, props.serverId, props.friendId, props.type]);

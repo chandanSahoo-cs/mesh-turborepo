@@ -1,5 +1,10 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
+import {
+  getConversationForParticipant,
+  isBlocked,
+  otherParticipant,
+} from "../src/lib/friends";
 import { mutation } from "./_generated/server";
 
 /*
@@ -23,8 +28,22 @@ export const toggleFriendReaction = mutation({
 
     const message = await ctx.db.get(friendMessageId);
 
-    if (!message) {
+    if (!message || !message.friendConversationId) {
       throw new Error("Message not found");
+    }
+
+    const conversation = await getConversationForParticipant(
+      ctx,
+      userId,
+      message.friendConversationId
+    );
+
+    if (!conversation) {
+      throw new ConvexError("You're not part of this conversation");
+    }
+
+    if (await isBlocked(ctx, userId, otherParticipant(conversation, userId))) {
+      throw new ConvexError("You can't react in this conversation");
     }
 
     const existingMessageReactionFromUser = await ctx.db

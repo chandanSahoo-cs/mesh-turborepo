@@ -56,6 +56,7 @@ const ServerIdPage = () => {
     server,
     router,
     firstChannelId,
+    serverId,
     isOpen,
     setIsOpen,
   ]);

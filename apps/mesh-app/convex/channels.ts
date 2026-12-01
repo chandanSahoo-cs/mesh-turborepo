@@ -1,6 +1,7 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import { checkPermission } from "../src/lib/permissions";
+import { deleteMessagesWithData } from "./messages";
 import { mutation, query } from "./_generated/server";
 
 /*
@@ -95,6 +96,22 @@ export const createChannel = mutation({
       );
     }
 
+    const trimmedName = name.trim();
+
+    if (!trimmedName) {
+      throw new ConvexError("Channel name can't be empty");
+    }
+
+    // Categories are top level; channels must live inside a category, since
+    // the sidebar only shows channels under their category.
+    if (type === "category" && categoryId) {
+      throw new ConvexError("Categories can't be nested");
+    }
+
+    if (type !== "category" && !categoryId) {
+      throw new ConvexError("Channels must belong to a category");
+    }
+
     if (categoryId) {
       const category = await ctx.db.get(categoryId);
 
@@ -107,7 +124,7 @@ export const createChannel = mutation({
       }
     }
 
-    const parsedName = name.replace(/\s+/g, "-").toLowerCase();
+    const parsedName = trimmedName.replace(/\s+/g, "-").toLowerCase();
 
     const newChannelId = await ctx.db.insert("channels", {
       name: parsedName,
@@ -209,7 +226,13 @@ export const renameChannel = mutation({
       throw new ConvexError("User is not allowed to rename this channel");
     }
 
-    const parsedName = name.replace(/\s+/g, "-").toLowerCase();
+    const trimmedName = name.trim();
+
+    if (!trimmedName) {
+      throw new ConvexError("Channel name can't be empty");
+    }
+
+    const parsedName = trimmedName.replace(/\s+/g, "-").toLowerCase();
 
     await ctx.db.patch(channelId, {
       name: parsedName,
@@ -266,18 +289,27 @@ export const removeChannel = mutation({
       throw new ConvexError("User is not allowed to delete this channel");
     }
 
-    const [messages] = await Promise.all([
-      ctx.db
+    // Deleting a category also deletes the channels inside it
+    const children =
+      channel.type === "category"
+        ? await ctx.db
+            .query("channels")
+            .withIndex("byServerAndParentId", (q) =>
+              q.eq("serverId", channel.serverId).eq("parentId", channelId),
+            )
+            .collect()
+        : [];
+
+    for (const toDelete of [...children, channel]) {
+      const messages = await ctx.db
         .query("messages")
-        .withIndex("byChannelId", (q) => q.eq("channelId", channelId))
-        .collect(),
-    ]);
+        .withIndex("byChannelId", (q) => q.eq("channelId", toDelete._id))
+        .collect();
 
-    await Promise.all([
-      ...messages.map((message) => ctx.db.delete(message._id)),
-    ]);
+      await deleteMessagesWithData(ctx, messages);
+      await ctx.db.delete(toDelete._id);
+    }
 
-    await ctx.db.delete(channelId);
     return channelId;
   },
 });

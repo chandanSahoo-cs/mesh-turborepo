@@ -107,7 +107,7 @@ export const MessageList = ({
           })}
         </div>
       ))}
-      // To detect when element becomes visible in viewport
+      {/* To detect when element becomes visible in viewport */}
       <div
         className="h-1"
         ref={(el) => {

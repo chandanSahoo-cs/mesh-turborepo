@@ -1,6 +1,6 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
-import { checkMember } from "../src/lib/checkMember";
+import { resolveMessageScope } from "./messages";
 import { mutation } from "./_generated/server";
 
 export const toggleReaction = mutation({
@@ -20,15 +20,17 @@ export const toggleReaction = mutation({
     if (!message) {
       throw new Error("Message not found");
     }
-    const memeber = await checkMember({
-      ctx,
-      serverId: message.serverId,
-      userId,
+    // Same access rules as reading the message
+    const scope = await resolveMessageScope(ctx, userId, {
+      channelId: message.channelId,
+      conversationId: message.conversationId,
     });
 
-    if (!memeber) {
-      throw new Error("Member not found");
+    if (!scope) {
+      throw new ConvexError("You can't react to this message");
     }
+
+    const memeber = scope.member;
 
     const existingMessageReactionFromUser = await ctx.db
       .query("reactions")

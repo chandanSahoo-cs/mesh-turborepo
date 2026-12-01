@@ -167,7 +167,6 @@ const Editor = ({
     }
   };
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const onEmojiSelect = (emojiValue: string) => {
     const quill = quillRef.current;
     quill?.insertText(quill?.getSelection()?.index || 0, emojiValue);

@@ -28,6 +28,7 @@ import type * as serverMembers from "../serverMembers.js";
 import type * as servers from "../servers.js";
 import type * as upload from "../upload.js";
 import type * as users from "../users.js";
+import type * as voice from "../voice.js";
 
 /**
  * A utility for referencing Convex functions in your app's API.
@@ -53,6 +54,7 @@ declare const fullApi: ApiFromModules<{
   servers: typeof servers;
   upload: typeof upload;
   users: typeof users;
+  voice: typeof voice;
 }>;
 export declare const api: FilterApi<
   typeof fullApi,

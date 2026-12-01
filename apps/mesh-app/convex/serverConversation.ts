@@ -19,7 +19,7 @@ export const createOrGetConversation = mutation({
 
     const otherMember = await ctx.db.get(memberId);
 
-    if (!currentMember || !otherMember) {
+    if (!currentMember || !otherMember || otherMember.serverId !== serverId) {
       throw new ConvexError("Member not found");
     }
 

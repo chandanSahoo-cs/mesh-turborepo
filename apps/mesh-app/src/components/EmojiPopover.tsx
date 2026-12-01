@@ -12,7 +12,6 @@ import {
 interface EmojiPopoverProps {
   children: React.ReactNode;
   hint?: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   onEmojiSelect: (emoji: string) => void;
 }
 
@@ -23,7 +22,6 @@ export const EmojiPopover = ({
 }: EmojiPopoverProps) => {
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [tooltipOpen, setTooltipOpen] = useState(false);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const onSelect = (value: EmojiClickData) => {
     onEmojiSelect(value.emoji);
     setPopoverOpen(false);

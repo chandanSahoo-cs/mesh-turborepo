@@ -1,38 +1,43 @@
-// For thread message
-import { Liveblocks } from "@liveblocks/node";
+// For friend thread typing indicators
+import {
+  authorizeRoom,
+  forbidden,
+  getAuthenticatedUser,
+  readBody,
+  unauthorized,
+} from "@/lib/liveblocksAuth";
+import { fetchQuery } from "convex/nextjs";
+import { api } from "../../../../convex/_generated/api";
 import { Doc } from "../../../../convex/_generated/dataModel";
 
-const liveblocks = new Liveblocks({
-  secret: process.env.LIVEBLOCKS_SECRET_KEY!,
-});
-
 export async function POST(req: Request) {
-  const {
-    userData,
-    parentMessageData,
-  }: {
-    userData: Doc<"users">;
-    parentMessageData: Doc<"friendMessages">;
-  } = await req.json();
+  const auth = await getAuthenticatedUser();
 
-  if (!userData || !parentMessageData) {
-    return new Response("Unauthorized", { status: 401 });
+  if (!auth) {
+    return unauthorized();
   }
 
-  const room = "friendThreadMessage" + String(parentMessageData._id);
+  const { parentMessageData } = await readBody<{
+    parentMessageData: Doc<"friendMessages">;
+  }>(req);
 
-  const session = liveblocks.prepareSession(userData._id, {
-    userInfo: {
-      name: userData.name,
-      email: userData.email,
-      image: userData.image,
-      effectiveStatus: userData.effectiveStatus,
-      manualStatus: userData.manualStatus,
-    },
-  });
+  if (!parentMessageData?._id) {
+    return forbidden();
+  }
 
-  session.allow(room, session.FULL_ACCESS);
+  // Only returns the message if the caller is part of its conversation
+  const parentMessage = await fetchQuery(
+    api.friendMessages.getFriendMessageById,
+    { friendMessageId: parentMessageData._id },
+    { token: auth.token }
+  ).catch(() => null);
 
-  const { body, status } = await session.authorize();
-  return new Response(body, { status });
+  if (!parentMessage) {
+    return forbidden();
+  }
+
+  return authorizeRoom(
+    auth.user,
+    "friendThreadMessage" + String(parentMessage._id)
+  );
 }

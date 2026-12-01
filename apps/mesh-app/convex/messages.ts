@@ -4,7 +4,7 @@ import { ConvexError, v } from "convex/values";
 import { checkMember } from "../src/lib/checkMember";
 import { checkPermission } from "../src/lib/permissions";
 import { Doc, Id } from "./_generated/dataModel";
-import { mutation, query, QueryCtx } from "./_generated/server";
+import { mutation, MutationCtx, query, QueryCtx } from "./_generated/server";
 
 type ReactionMap = {
   reaction: Doc<"reactions">;
@@ -74,6 +74,49 @@ const populateThread = async (ctx: QueryCtx, messageId: Id<"messages">) => {
   };
 };
 
+
+// Deletes a message together with its reactions and uploaded image
+const deleteSingleMessage = async (ctx: MutationCtx, message: Doc<"messages">) => {
+  const reactions = await ctx.db
+    .query("reactions")
+    .withIndex("byMessageId", (q) => q.eq("messageId", message._id))
+    .collect();
+
+  await Promise.all(reactions.map((reaction) => ctx.db.delete(reaction._id)));
+
+  if (message.image) {
+    await ctx.storage.delete(message.image);
+  }
+
+  await ctx.db.delete(message._id);
+};
+
+// Deletes messages along with their thread replies, reactions and images.
+// Messages already deleted (e.g. a reply also in the list) are skipped.
+export const deleteMessagesWithData = async (
+  ctx: MutationCtx,
+  messages: Doc<"messages">[],
+) => {
+  const deleted = new Set<Id<"messages">>();
+
+  for (const message of messages) {
+    if (deleted.has(message._id)) continue;
+
+    const replies = await ctx.db
+      .query("messages")
+      .withIndex("byParentMessageId", (q) =>
+        q.eq("parentMessageId", message._id),
+      )
+      .collect();
+
+    for (const toDelete of [...replies, message]) {
+      if (deleted.has(toDelete._id)) continue;
+      deleted.add(toDelete._id);
+      await deleteSingleMessage(ctx, toDelete);
+    }
+  }
+};
+
 type MessageScope = {
   channelId?: Id<"channels">;
   conversationId?: Id<"serverConversations">;
@@ -86,7 +129,7 @@ type MessageScope = {
 - Channel messages need VIEW_CHANNELS; DM messages need the caller to be a participant
 Returns null when the caller may not access the scope.
 */
-const resolveMessageScope = async (
+export const resolveMessageScope = async (
   ctx: QueryCtx,
   userId: Id<"users">,
   { channelId, conversationId, parentMessageId }: MessageScope,
@@ -212,7 +255,7 @@ export const getMessages = query({
               ? await ctx.storage.getUrl(message.image)
               : undefined;
 
-            let reactionMap = new Map<string, ReactionMap>();
+            const reactionMap = new Map<string, ReactionMap>();
 
             for (const reaction of reactions) {
               const entry = reactionMap.get(reaction.value);
@@ -406,14 +449,7 @@ export const deleteMessage = mutation({
       throw new ConvexError("User is not allowed to delete the message");
     }
 
-    const reactions = await ctx.db
-      .query("reactions")
-      .withIndex("byMessageId", (q) => q.eq("messageId", messageId))
-      .collect();
-
-    await Promise.all(reactions.map((reaction) => ctx.db.delete(reaction._id)));
-
-    await ctx.db.delete(messageId);
+    await deleteMessagesWithData(ctx, [message]);
 
     return messageId;
   },
@@ -435,13 +471,14 @@ export const getMessageById = query({
     if (!message) {
       return null;
     }
-    const currentMemeber = await checkMember({
-      ctx,
-      serverId: message.serverId,
-      userId,
+    // Channel messages need VIEW_CHANNELS, DM messages need the caller to be
+    // one of the two participants
+    const scope = await resolveMessageScope(ctx, userId, {
+      channelId: message.channelId,
+      conversationId: message.conversationId,
     });
 
-    if (!currentMemeber) {
+    if (!scope) {
       return null;
     }
 

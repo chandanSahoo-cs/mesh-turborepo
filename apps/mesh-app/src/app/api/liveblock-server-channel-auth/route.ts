@@ -1,51 +1,38 @@
-// For server-channel
-import { Liveblocks } from "@liveblocks/node";
-import { ConvexHttpClient } from "convex/browser";
+// For server-channel typing indicators
+import {
+  authorizeRoom,
+  forbidden,
+  getAuthenticatedUser,
+  readBody,
+  unauthorized,
+} from "@/lib/liveblocksAuth";
+import { fetchQuery } from "convex/nextjs";
 import { api } from "../../../../convex/_generated/api";
 import { Doc } from "../../../../convex/_generated/dataModel";
 
-const liveblocks = new Liveblocks({
-  secret: process.env.LIVEBLOCKS_SECRET_KEY!,
-});
-
-const convex = new ConvexHttpClient(process.env.NEXT_PUBLIC_CONVEX_URL!);
-
 export async function POST(req: Request) {
-  const {
-    userData,
-    channelData,
-  }: { userData: Doc<"users">; channelData: Doc<"channels"> } =
-    await req.json();
+  const auth = await getAuthenticatedUser();
 
-  if (!userData || !channelData) {
-    return new Response("Unauthorized", { status: 401 });
+  if (!auth) {
+    return unauthorized();
   }
 
-  const serverId = channelData.serverId;
-  const userId = userData._id;
-  const membership = await convex.query(api.serverMembers.checkMembership, {
-    serverId,
-    userId,
-  });
+  const { channelData } = await readBody<{ channelData: Doc<"channels"> }>(req);
 
-  if (!membership) {
-    return new Response("User not a member of server", { status: 403 });
+  if (!channelData?._id) {
+    return forbidden();
   }
 
-  const room = String(channelData._id);
+  // Only returns the channel to members who can view channels
+  const channel = await fetchQuery(
+    api.channels.getChannelById,
+    { channelId: channelData._id },
+    { token: auth.token }
+  ).catch(() => null);
 
-  const session = liveblocks.prepareSession(userData._id, {
-    userInfo: {
-      name: userData.name,
-      email: userData.email,
-      image: userData.image,
-      effectiveStatus: userData.effectiveStatus,
-      manualStatus: userData.manualStatus,
-    },
-  });
+  if (!channel) {
+    return forbidden();
+  }
 
-  session.allow(room, session.FULL_ACCESS);
-
-  const { body, status } = await session.authorize();
-  return new Response(body, { status });
+  return authorizeRoom(auth.user, String(channel._id));
 }

@@ -1,5 +1,6 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
+import { getFriendship } from "../src/lib/friends";
 import { mutation } from "./_generated/server";
 
 
@@ -29,6 +30,18 @@ export const createOrGetFriendConversation = mutation({
       throw new ConvexError("User not found");
     }
 
+    if (currentUser._id === otherUser._id) {
+      throw new ConvexError("You can't start a conversation with yourself");
+    }
+
+    // Blocked users can't open the conversation; new conversations need an
+    // accepted friendship, while existing ones stay readable after unfriending.
+    const friendship = await getFriendship(ctx, currentUser._id, otherUser._id);
+
+    if (friendship?.status === "blocked") {
+      throw new ConvexError("You can't message this user");
+    }
+
     const [user1, user2] =
       currentUser._id < otherUser._id
         ? [currentUser, otherUser]
@@ -43,6 +56,10 @@ export const createOrGetFriendConversation = mutation({
 
     if (existingConversation) {
       return existingConversation;
+    }
+
+    if (friendship?.status !== "accepted") {
+      throw new ConvexError("You can only message your friends");
     }
 
     const conversationId = await ctx.db.insert("friendConversations", {
