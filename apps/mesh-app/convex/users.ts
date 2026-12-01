@@ -126,3 +126,29 @@ export const updateName = mutation({
     return userId;
   },
 });
+
+// Current display names for a few users, e.g. who's typing. Liveblocks only
+// knows the name from when the user connected, so the UI reads it from here.
+export const getNamesByIds = query({
+  args: {
+    userIds: v.array(v.id("users")),
+  },
+  handler: async (ctx, { userIds }) => {
+    const currentUserId = await getAuthUserId(ctx);
+
+    if (!currentUserId) {
+      return {};
+    }
+
+    const users = await Promise.all(
+      userIds.slice(0, 10).map((userId) => ctx.db.get(userId))
+    );
+
+    const names: Record<string, string | undefined> = {};
+    for (const user of users) {
+      if (user) names[user._id] = user.name;
+    }
+
+    return names;
+  },
+});

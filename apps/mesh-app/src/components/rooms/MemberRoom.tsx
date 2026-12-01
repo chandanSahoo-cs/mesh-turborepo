@@ -11,6 +11,8 @@ import {
   LiveblocksProvider,
   RoomProvider,
 } from "@liveblocks/react";
+import { useRouter } from "next/navigation";
+import { useEffect } from "react";
 import { Loader } from "../Loader";
 
 
@@ -19,6 +21,7 @@ export const MemberRoom = ({ children }: { children: React.ReactNode }) => {
 
   const serverId = useServerId();
   const memberId = useMemberId();
+  const router = useRouter();
 
   const { data: memberData, isLoading: isLoadingMemberData } = useGetMemberById(
     { serverMemberId: memberId }
@@ -33,11 +36,24 @@ export const MemberRoom = ({ children }: { children: React.ReactNode }) => {
 
   const [id1, id2] = [userData?._id, otherUserData?._id].sort();
 
+  // null means the member left or was removed (their DM is gone too)
+  const memberGone = !isLoadingMemberData && memberData === null;
+
+  useEffect(() => {
+    if (memberGone) {
+      router.replace(`/servers/${serverId}`);
+    }
+  }, [memberGone, router, serverId]);
+
   const isLoading =
     isLoadingUserData ||
     isLoadingMemberData ||
-    isLoadingOtherUserData ||
+    (!!memberData && isLoadingOtherUserData) ||
     isLoadingServerData;
+
+  if (memberGone) {
+    return <Loader message="Member not found, going back..." />;
+  }
 
   if (isLoading) {
     return <Loader message="Loading channel" />;

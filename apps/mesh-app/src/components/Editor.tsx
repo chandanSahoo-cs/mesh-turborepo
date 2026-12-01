@@ -2,6 +2,7 @@
 
 import { cn } from "@/lib/utils";
 import { useMyPresence, useOthers } from "@liveblocks/react";
+import { useQuery } from "convex/react";
 import { motion } from "framer-motion";
 import { ImageIcon, SmileIcon, XIcon } from "lucide-react";
 import Image from "next/image";
@@ -12,6 +13,8 @@ import type { RefObject } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MdSend } from "react-icons/md";
 import { PiTextAa } from "react-icons/pi";
+import { api } from "../../convex/_generated/api";
+import { Id } from "../../convex/_generated/dataModel";
 import { EmojiPopover } from "./EmojiPopover";
 import { Hint } from "./Hint";
 import { Button } from "./ui/button";
@@ -42,6 +45,18 @@ const Editor = ({
 }: EditorProps) => {
   const others = useOthers();
   const isTyping = others.filter((user) => user.presence.isTyping === true);
+
+  // Names in the Liveblocks session are frozen at connect time, so read the
+  // current ones from Convex (falls back to the session name while loading)
+  const typingUserIds = isTyping
+    .slice(0, 2)
+    .map((user) => user.id as Id<"users">);
+  const typingNames = useQuery(
+    api.users.getNamesByIds,
+    typingUserIds.length > 0 ? { userIds: typingUserIds } : "skip"
+  );
+  const typingName = (user: (typeof isTyping)[number], fallback: string) =>
+    typingNames?.[user.id] || user.info?.name || fallback;
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [_, updateMyPresence] = useMyPresence();
 
@@ -180,9 +195,9 @@ const Editor = ({
 
     let typingText = "";
     if (isTyping.length === 1) {
-      typingText = `${isTyping[0].info?.name || "Someone"} is typing...`;
+      typingText = `${typingName(isTyping[0], "Someone")} is typing...`;
     } else if (isTyping.length === 2) {
-      typingText = `${isTyping[0].info?.name || "Someone"} and ${isTyping[1].info?.name || "someone"} are typing...`;
+      typingText = `${typingName(isTyping[0], "Someone")} and ${typingName(isTyping[1], "someone")} are typing...`;
     } else {
       typingText = "Several users are typing...";
     }

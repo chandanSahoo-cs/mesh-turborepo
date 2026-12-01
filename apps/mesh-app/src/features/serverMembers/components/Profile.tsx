@@ -13,6 +13,7 @@ import { errorToast, successToast, warningToast } from "@/lib/toast";
 import { motion } from "framer-motion";
 import { AlertTriangleIcon, MailIcon, XIcon } from "lucide-react";
 import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { useCurrentMember } from "../api/useCurrentMember";
@@ -26,6 +27,8 @@ interface ProfileProps {
 
 export const Profile = ({ serverMemberId, onClose }: ProfileProps) => {
   const serverId = useServerId();
+  const router = useRouter();
+  const pathname = usePathname();
   const { data: server, isLoading: isLoadingServer } = useGetServerById({
     id: serverId,
   });
@@ -77,6 +80,10 @@ export const Profile = ({ serverMemberId, onClose }: ProfileProps) => {
         onSuccess: () => {
           successToast("Member removed");
           onClose();
+          // Their DM no longer exists, so leave it if we're looking at it
+          if (pathname?.startsWith(`/servers/${serverId}/member/${serverMemberId}`)) {
+            router.replace(`/servers/${serverId}`);
+          }
         },
         onError: () => {
           errorToast("Failed to remove member");
@@ -102,6 +109,7 @@ export const Profile = ({ serverMemberId, onClose }: ProfileProps) => {
         onSuccess: () => {
           successToast("You left the server");
           onClose();
+          router.replace("/");
         },
         onError: () => {
           errorToast("Failed to leave the server");
